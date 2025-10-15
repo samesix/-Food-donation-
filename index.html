@@ -1,0 +1,204 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Food Donation System</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+<style>
+body { font-family: Arial, sans-serif; background-color: #f0f0f0; padding: 20px; }
+h1 { color: #3333cc; text-align: center; }
+input, select { width: 80%; max-width: 800px; display: block; margin: 10px auto; padding: 10px; font-size: 14px; border-radius: 5px; border: 1px solid #ccc; }
+button { display: block; margin: 10px auto; padding: 10px 20px; background-color: #3333cc; color: white; border: none; border-radius: 5px; cursor: pointer; }
+button:hover { background-color: #5555ee; }
+#output { background-color: #1e1e1e; color: #d4d4d4; padding: 15px; border-radius: 5px; margin: 20px auto; max-width: 800px; min-height: 100px; white-space: pre-wrap; }
+#map { height: 400px; max-width: 800px; margin: 20px auto; display: block; }
+</style>
+</head>
+<body>
+
+<h1>Food Donation System</h1>
+
+<select id="menu">
+    <option value="">-- Choose an option --</option>
+    <option value="donate">Donate Food (Donor)</option>
+    <option value="view">View Food (Receiver)</option>
+    <option value="accept">Accept Food (Receiver)</option>
+</select>
+
+<div id="inputs"></div>
+<button onclick="runAction()">Submit</button>
+<div id="output">Output will appear here...</div>
+<div id="map"></div>
+
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+<script>
+let donations = [];
+let donorMarker; // temporary for picking location
+let markers = []; // stores all donation markers
+
+const menu = document.getElementById("menu");
+const inputsDiv = document.getElementById("inputs");
+const outputDiv = document.getElementById("output");
+
+// Initialize map once
+const map = L.map('map').setView([11.0, 79.0], 6);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19, attribution: '&copy; OpenStreetMap contributors'
+}).addTo(map);
+
+function showMessage(msg) {
+    outputDiv.innerText = msg;
+}
+
+function clearInputs() {
+    inputsDiv.innerHTML = "";
+}
+
+// Prepare input fields
+function prepareInputs() {
+    clearInputs();
+    const option = menu.value;
+
+    if(option === "donate") {
+        inputsDiv.innerHTML = `
+            <input id="food_name" placeholder="Food Name">
+            <input id="quantity" placeholder="Quantity (number of packets)">
+            <input id="expiry" placeholder="Expiry Time (e.g. 6 hours)">
+            <input id="location_manual" placeholder="Enter coordinates (lat,lng) or pick on map">
+            <button type="button" onclick="pickLocationOnMap()">Pick Location on Map</button>
+        `;
+        showMessage("📍 Pick a location on the map.");
+    } 
+    else if(option === "accept") {
+        showAvailableFoodList();
+        inputsDiv.innerHTML = `
+            <input id="choice" placeholder="Enter food number to accept">
+            <input id="needed" placeholder="Enter quantity needed">
+        `;
+    } 
+    else if(option === "view") {
+        showAvailableFoodList();
+        updateMapMarkers();
+    } 
+    else {
+        clearInputs();
+    }
+}
+
+// Pick location on map for donor
+function pickLocationOnMap() {
+    alert("Click anywhere on the map to pick location. Drag marker if needed.");
+    if(donorMarker) map.removeLayer(donorMarker);
+    map.once('click', e => {
+        const lat = e.latlng.lat.toFixed(6);
+        const lng = e.latlng.lng.toFixed(6);
+        document.getElementById("location_manual").value = `${lat},${lng}`;
+        donorMarker = L.marker([lat,lng], {draggable:true}).addTo(map);
+        showMessage(`📍 Location picked: ${lat}, ${lng}`);
+        donorMarker.on('dragend', () => {
+            const p = donorMarker.getLatLng();
+            document.getElementById("location_manual").value = `${p.lat.toFixed(6)},${p.lng.toFixed(6)}`;
+            showMessage(`📍 Location updated: ${p.lat.toFixed(6)}, ${p.lng.toFixed(6)}`);
+        });
+    });
+}
+
+// Add donation, accept food, or view map
+function runAction() {
+    const option = menu.value;
+    if(option === "donate") {
+        const name = document.getElementById("food_name").value.trim();
+        const quantity = parseInt(document.getElementById("quantity").value.trim());
+        const expiry = document.getElementById("expiry").value.trim();
+        const location = document.getElementById("location_manual").value.trim();
+        if(!name || isNaN(quantity) || !expiry || !location) {
+            showMessage("❌ Please fill all fields correctly! Pick location on map or enter manually.");
+            return;
+        }
+        donations.push({food:name, quantity, expiry, location, status:"Available"});
+        showMessage(`✅ Food donation '${name}' added successfully!`);
+
+        // Add new marker for this donation
+        const coords = location.split(",");
+        if(coords.length === 2){
+            const lat = parseFloat(coords[0]);
+            const lng = parseFloat(coords[1]);
+            const marker = L.marker([lat, lng]).addTo(map)
+                .bindPopup(`${name} - ${quantity} packets<br>Expiry: ${expiry}`);
+            markers.push(marker);
+        }
+    } 
+    else if(option === "view") {
+        updateMapMarkers();
+    } 
+    else if(option === "accept") {
+        const choice = parseInt(document.getElementById("choice").value.trim()) - 1;
+        const needed = parseInt(document.getElementById("needed").value.trim());
+        if(isNaN(choice) || isNaN(needed)) {
+            showMessage("❌ Invalid input!");
+            return;
+        }
+        if(choice < 0 || choice >= donations.length) {
+            showMessage("❌ Invalid choice!");
+            return;
+        }
+        const donation = donations[choice];
+        if(donation.status !== "Available" || donation.quantity <= 0) {
+            showMessage("❌ This food is not available!");
+            return;
+        }
+        if(needed <= 0 || needed > donation.quantity) {
+            showMessage("❌ Invalid quantity entered!");
+            return;
+        }
+        donation.quantity -= needed;
+        if(donation.quantity === 0) donation.status = "Fully Accepted";
+        showMessage(`✅ You accepted ${needed} packets of '${donation.food}'!`);
+        showAvailableFoodList();
+        updateMapMarkers();
+    } 
+    else {
+        showMessage("❌ Please select an option first!");
+    }
+}
+
+// Show list of available food
+function showAvailableFoodList() {
+    let text = "📌 Available Food Donations:\n\n";
+    donations.forEach((d, i) => {
+        if(d.status === "Available" && d.quantity > 0) {
+            text += `${i+1}. ${d.food} - ${d.quantity} packets, Expiry: ${d.expiry}, Location: ${d.location}\n`;
+        }
+    });
+    showMessage(text || "No available food.");
+}
+
+// Update map markers dynamically
+function updateMapMarkers() {
+    // Remove all old markers
+    markers.forEach(m => map.removeLayer(m));
+    markers = [];
+
+    donations.forEach(d => {
+        if(d.status === "Available" && d.quantity > 0) {
+            const coords = d.location.split(",");
+            if(coords.length === 2) {
+                const lat = parseFloat(coords[0]);
+                const lng = parseFloat(coords[1]);
+                const marker = L.marker([lat, lng]).addTo(map)
+                    .bindPopup(`${d.food} - ${d.quantity} packets<br>Expiry: ${d.expiry}`);
+                markers.push(marker);
+            }
+        }
+    });
+}
+
+menu.addEventListener("change", prepareInputs);
+
+console.log("Om Muruga 🙏 Clean and working version loaded!");
+</script>
+
+</body>
+</html>
